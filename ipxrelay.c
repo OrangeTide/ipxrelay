@@ -17,7 +17,7 @@
 #include <netinet/in.h>
 #include <netdb.h>
 
-#define VERSION_STRING "0.0"
+#define VERSION_STRING "0.1"
 
 const char *_progname;
 
