@@ -1,0 +1,271 @@
+.\" ipxrelay.8 : manual page for the ipxrelay IPX-over-UDP relay
+.TH IPXRELAY 8 "2026-06-06" "ipxrelay 0.2j" "System Manager's Manual"
+.SH NAME
+ipxrelay \- relay IPX-over-UDP packets between DOSBox-style clients
+.SH SYNOPSIS
+.B ipxrelay
+.RI [ options ]
+.SH DESCRIPTION
+.B ipxrelay
+is a small UDP server that emulates a single flat IPX network segment for
+clients that tunnel IPX over UDP, such as
+.BR dosbox (1)
+in IPX mode.
+.PP
+Each client sends a registration packet (an IPX frame addressed to the null
+node) and is assigned a node address derived from the UDP endpoint the server
+sees it at. Thereafter the server forwards frames among the registered
+clients: unicast frames go to the one matching client, broadcast frames go to
+every other client. All clients live on IPX network number zero; the server
+performs no IPX routing.
+.PP
+Clients that go silent longer than the timeout (see
+.BR \-\-timeout )
+are dropped to reclaim memory. With no registered clients the server consumes
+no CPU and waits idle.
+.PP
+A single server emulates one segment. To join two or more segments into one
+larger flat network, see
+.B BRIDGING
+below.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit.
+.TP
+.BR \-p ", " \-\-port " " \fIport\fR
+UDP port to listen on. The default is
+.BR 213 ,
+the port RFC 1234 assigns to IPX-over-UDP (also DOSBox's default).
+.TP
+.BR \-a ", " \-\-address " " \fIaddress\fR
+Local address to bind. The default is to listen on all interfaces. Binding a
+specific address is recommended when using
+.B \-\-peer
+so that forwarded frames carry a predictable source address.
+.TP
+.BR \-t ", " \-\-timeout " " \fIseconds\fR
+Drop a client that has been silent this long. The default is
+.B 900
+seconds.
+.TP
+.BR \-F ", " \-\-foreground
+Run in the foreground instead of detaching as a daemon. Has no effect on
+Windows.
+.TP
+.BR \-P ", " \-\-pidfile " " \fIfile\fR
+Write the process ID to
+.IR file .
+.TP
+.BR \-r ", " \-\-peer " " \fIhost\fR[:\fIport\fR]
+Bridge to a peer relay at
+.IR host .
+The port defaults to this server's listen port. May be given more than once to
+bridge to several peers. See
+.BR BRIDGING .
+.TP
+.BR \-D ", " \-\-dedup " " \fIseconds\fR
+Suppress duplicate broadcasts seen within this many seconds, mitigating
+broadcast storms when peers are wired into a loop. The default is
+.BR 0 ,
+which disables dedup. See
+.BR BRIDGING .
+.TP
+.BR \-k ", " \-\-secret-file " " \fIfile\fR
+Authenticate trunks with the shared key in
+.IR file
+(the first 16 bytes, which must be random key material). Give every peer the
+same secret. Trunk frames are then carried in a SipHash-2-4 authenticated,
+replay-protected envelope, so a spoofed source address cannot inject trunk
+traffic and no VPN is required under the trunk. Clients are never
+authenticated. See
+.B BRIDGING
+and the SECURITY.md file. Has no effect without
+.BR \-\-peer .
+.SH BRIDGING
+A single
+.B ipxrelay
+is one virtual segment. The
+.B \-\-peer
+option links two or more servers into a single flat network by
+.I bridging:
+frames are forwarded between servers over a trunk link, and every node remains
+on network zero. This suits the DOSBox use case, where games discover peers by
+broadcasting on the local net and do not speak IPX routing protocols. No IPX
+routing (RIP/SAP) is performed.
+.PP
+Bridging behaves like a learning Ethernet bridge:
+.TP
+.B Trunks
+A peer named with
+.B \-\-peer
+is a trunk. Trunks are configured at startup, never time out, and are
+authenticated by source address. A frame arriving from a trunk is injected
+into the local segment rather than treated as a registration.
+.TP
+.B Learning
+The source node of every frame seen on a trunk is recorded in a forwarding
+database, so a later unicast to that node is sent to the one learned trunk
+instead of being flooded. A unicast to an unknown node is flooded to all
+trunks.
+.TP
+.B Split horizon
+A broadcast is forwarded to every local client and every trunk except the one
+it arrived on, so a frame is never sent back the way it came.
+.TP
+.B Hop limit
+The IPX transport-control field is used as a hop count. It is incremented on
+each trunk forward and the frame is discarded once it would exceed 16 hops,
+bounding the lifetime of any frame circulating a loop. Frames delivered to a
+local client have the field reset to zero.
+.TP
+.B Loop mitigation
+Two relays, or any loop-free tree of relays, need nothing beyond split horizon
+and the hop limit. A mesh with redundant links can still amplify a broadcast
+around a cycle; enabling
+.B \-\-dedup
+drops repeated broadcasts so each relay forwards a given broadcast at most
+once. Spanning Tree Protocol is not implemented and not required.
+.TP
+.B Authentication
+By default a trunk is trusted by source address only. With
+.B \-\-secret-file
+trunk frames carry a SipHash-2-4 MAC and a replay-protected sequence, so a
+spoofed source cannot inject trunk traffic; this lets a trunk run over the open
+internet without a VPN. The payload is not encrypted.
+.PP
+The full design and test plan are documented in
+.B BRIDGING.md
+and
+.B TESTING.md
+in the source distribution.
+.SH EXAMPLES
+Run a single segment in the foreground on the default port:
+.PP
+.RS
+.nf
+ipxrelay \-F
+.fi
+.RE
+.PP
+Bridge two hosts into one segment. On host A (address 192.0.2.1) and host B
+(address 192.0.2.2), each names the other as a peer and binds its own address:
+.PP
+.RS
+.nf
+# on host A
+ipxrelay \-a 192.0.2.1 \-r 192.0.2.2
+
+# on host B
+ipxrelay \-a 192.0.2.2 \-r 192.0.2.1
+.fi
+.RE
+.PP
+Mesh three hosts with loop mitigation, suppressing duplicate broadcasts for
+five seconds:
+.PP
+.RS
+.nf
+ipxrelay \-a 192.0.2.1 \-r 192.0.2.2 \-r 192.0.2.3 \-D 5
+ipxrelay \-a 192.0.2.2 \-r 192.0.2.1 \-r 192.0.2.3 \-D 5
+ipxrelay \-a 192.0.2.3 \-r 192.0.2.1 \-r 192.0.2.2 \-D 5
+.fi
+.RE
+.PP
+Authenticate the trunk so it can cross the open internet without a VPN.
+Generate one key, copy the same file to every peer, and pass it with
+.BR \-\-secret-file :
+.PP
+.RS
+.nf
+# once, then distribute trunk.key to all peers over a secure channel
+head \-c 32 /dev/urandom > trunk.key
+
+# on host A
+ipxrelay \-a 192.0.2.1 \-r 192.0.2.2 \-\-secret-file trunk.key
+
+# on host B
+ipxrelay \-a 192.0.2.2 \-r 192.0.2.1 \-\-secret-file trunk.key
+.fi
+.RE
+.SH NOTES
+Without
+.BR \-\-secret-file ,
+a trunk carries raw IPX frames in UDP with no authentication beyond the source
+address; carry such a trunk over a trusted network or a VPN when it crosses the
+public internet. With
+.BR \-\-secret-file ,
+trunk frames are authenticated and the VPN is not required, though the payload
+is still not encrypted.
+.PP
+The relay classifies each participant as a client or a trunk by its source
+address (IP and port), so a single source endpoint cannot be both. Run a peer
+relay and a DOSBox client on separate hosts.
+.PP
+A client's node address is derived from the UDP endpoint the relay sees, so
+layering relays (each user running a local relay that DOSBox reaches at
+.IR 127.0.0.1 )
+can mint the same node for two clients and collide. Connect each DOSBox directly
+to the shared hub instead. See
+.B ROUTING.md
+for the design sketch that would lift this restriction; it is not implemented.
+.PP
+.B ipxrelay
+is IPv4 only.
+.SH STANDARDS
+The IPX-over-UDP encapsulation follows the scheme of:
+.RS
+.IP \(bu 2
+D. Provan,
+.IR "Tunneling IPX Traffic through IP Networks" ,
+RFC 1234, Novell, June 1991. Carries each IPX datagram in a UDP payload and
+presents an IP network to IPX as a single network. IANA assigned UDP port 213
+to this encapsulation, which is
+.BR ipxrelay 's
+default.
+.RE
+.PP
+The IPX packet format derives from the Xerox Network Systems Internet Datagram
+Protocol (IDP):
+.RS
+.IP \(bu 2
+Xerox Corporation,
+.IR "Internet Transport Protocols" ,
+Xerox System Integration Standard XSIS 028112, December 1981.
+.RE
+.PP
+The use of the transport-control field as a hop count, with a 16-hop limit,
+follows Novell's IPX routing behaviour:
+.RS
+.IP \(bu 2
+Novell,
+.IR "IPX Router Specification" .
+A sending node sets transport control to zero; a router increments it and
+discards the packet once it would exceed 16 hops. The relay's trunk forwarding
+(see
+.BR BRIDGING )
+applies the same rule.
+.RE
+.PP
+The registration handshake (a frame to the null node address) and the assumption
+that all clients share network zero match the IPX emulation implemented by
+.BR dosbox (1).
+.SH SEE ALSO
+.BR dosbox (1),
+RFC 1234
+.PP
+In the source distribution:
+.IR BRIDGING.md " (bridging design),"
+.IR SECURITY.md " (trunk authentication design),"
+.IR TESTING.md " (test suite), and"
+.IR ROUTING.md " (layered relays and dynamic addressing, not implemented)."
+.SH AUTHORS
+Original IPX-over-UDP relay by H. Peter Anvin.
+Bridging/truncking by Jon Mayo.
+.SH COPYRIGHT
+The original relay is Copyright 2010-2011 H. Peter Anvin and licensed under the
+MIT license. The bridging additions and this manual page are released into the
+public domain (CC0-1.0).

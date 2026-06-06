@@ -1,0 +1,9 @@
+# build artifacts
+ipxrelay
+ipxinject
+*.o
+*.obj
+*.exe
+# editor leftovers
+*~
+\#*#
