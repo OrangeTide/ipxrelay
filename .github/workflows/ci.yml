@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel superseded runs on the same branch/PR.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (linux-x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and run tests
+        run: make check
+
+  cross:
+    name: Cross-build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-aarch64
+            packages: gcc-aarch64-linux-gnu
+            make: make CC=aarch64-linux-gnu-gcc
+          - target: win64
+            packages: gcc-mingw-w64-x86-64
+            make: make win64
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+      - name: Compile
+        run: ${{ matrix.make }}

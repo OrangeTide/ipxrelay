@@ -1,0 +1,80 @@
+name: Man page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ipxrelay.8'
+      - '.github/workflows/manpage.yml'
+  workflow_dispatch:
+
+# Allow one concurrent deployment; let an in-flight deploy finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install mandoc
+        run: sudo apt-get update && sudo apt-get install -y mandoc
+
+      - name: Render man page to HTML
+        run: |
+          mkdir -p _site
+          mandoc -T html -O 'style=style.css' ipxrelay.8 > _site/index.html
+          cat > _site/style.css <<'CSS'
+          :root { color-scheme: light dark; }
+          body {
+              max-width: 50rem;
+              margin: 2rem auto;
+              padding: 0 1.25rem;
+              font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+              line-height: 1.5;
+          }
+          table.head, table.foot {
+              width: 100%;
+              font-size: 0.85rem;
+              color: #888;
+              border: none;
+          }
+          table.head { border-bottom: 1px solid #8884; margin-bottom: 1.5rem; }
+          table.foot { border-top: 1px solid #8884; margin-top: 1.5rem; }
+          table.foot td:last-child, table.head td:last-child { text-align: right; }
+          table.head td:nth-child(2) { text-align: center; }
+          h1.Sh { font-size: 1.3rem; margin-top: 2rem; }
+          h2.Ss { font-size: 1.1rem; }
+          code, .Pa, .Fl, .Cm, .Ar, .Ic, pre {
+              font-family: ui-monospace, "Cascadia Code", Menlo, monospace;
+          }
+          .Fl, .Cm, .Ic { font-weight: 600; }
+          .Ar { font-style: italic; }
+          pre { overflow-x: auto; padding: 0.75rem 1rem; background: #8881; border-radius: 6px; }
+          dl.Bl-tag > dt { font-weight: 600; margin-top: 0.75rem; }
+          a { color: #2563eb; }
+          @media (prefers-color-scheme: dark) {
+              body { background: #1a1a1a; color: #ddd; }
+              a { color: #6ea8fe; }
+          }
+          CSS
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - uses: actions/deploy-pages@v4
+        id: deployment

@@ -1,0 +1,57 @@
+name: Release binaries
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            packages: ''
+            make: make
+            strip: strip
+            binary: ipxrelay
+          - target: linux-aarch64
+            packages: gcc-aarch64-linux-gnu
+            make: make CC=aarch64-linux-gnu-gcc
+            strip: aarch64-linux-gnu-strip
+            binary: ipxrelay
+          - target: win64
+            packages: gcc-mingw-w64-x86-64
+            make: make win64
+            strip: x86_64-w64-mingw32-strip
+            binary: ipxrelay.exe
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install toolchain
+        if: matrix.packages != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+
+      - name: Build
+        run: ${{ matrix.make }}
+
+      - name: Strip
+        run: ${{ matrix.strip }} ${{ matrix.binary }}
+
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp ${{ matrix.binary }} dist/
+          cp ipxrelay.8 README.md SECURITY.md dist/
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ipxrelay-${{ matrix.target }}
+          path: dist/
+          retention-days: 90
